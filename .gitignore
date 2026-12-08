@@ -9,10 +9,9 @@ test_files/
 test_output/
 demo_output/
 
-# Packaging output (Phase 5)
+# Packaging output (MarkItDownApp.spec is the build recipe and IS tracked)
 build/
 dist/
-*.spec
 
 # Editors / OS
 .vscode/

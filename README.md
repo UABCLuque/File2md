@@ -60,6 +60,26 @@ PDFs with no text (scans) are reported as needing OCR rather than saved empty.
 batch, or an existing file when overwrite is off), the file type is added:
 `report (pdf).md`, then a number: `report (pdf) (1).md`.
 
+## Building the .exe
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+Runs the tests, builds `dist\MarkItDownApp\MarkItDownApp.exe` with PyInstaller (recipe in
+`MarkItDownApp.spec`), and zips the folder to `dist\MarkItDownApp.zip`. The `.exe` needs
+the `_internal` folder next to it, so share or move the whole `MarkItDownApp` folder (or
+the zip), not the `.exe` alone. No Python install is needed on the target PC.
+
+The `.exe` also has a command-line mode with the same options as `converter.py`:
+
+```powershell
+Start-Process .\dist\MarkItDownApp\MarkItDownApp.exe -ArgumentList '--cli', 'file.pdf', '-o', 'out' -Wait
+```
+
+Unexpected errors are logged to `%LOCALAPPDATA%\MarkItDownApp\error.log`.
+To change the icon, edit and run `tools\make_icon.py`.
+
 ## Tests
 
 ```powershell
@@ -73,4 +93,6 @@ batch, or an existing file when overwrite is off), the file type is added:
 | `app.py` | PySide6 desktop window; runs conversions in a background thread |
 | `converter.py` | Core conversion logic (no UI): naming, clash handling, error reporting |
 | `pdf_text.py` | Text-first PDF reader for papers and multi-column layouts |
-| `tests/` | Automated tests for the converter and the window |
+| `tests/` | Automated tests for the converter, the PDF reader and the window |
+| `MarkItDownApp.spec`, `build.ps1` | PyInstaller recipe and build script |
+| `assets/`, `tools/make_icon.py` | App icon and the script that draws it |

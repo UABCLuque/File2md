@@ -1,15 +1,20 @@
 """MarkItDown App: a desktop window for converting files to Markdown.
 
 Run with:  python app.py
+Command-line mode (no window):  python app.py --cli FILE [FILE ...] [-o FOLDER] ...
 """
 
 from __future__ import annotations
 
+import datetime
+import os
 import sys
+import traceback
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QSettings, Qt, QThread, QUrl, Signal, Slot
-from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QPainter, QShortcut
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -30,10 +35,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from converter import ConversionResult, convert_files
+if TYPE_CHECKING:
+    from converter import ConversionResult
+# converter (and MarkItDown behind it) takes a few seconds to import, so it's
+# imported in the background worker; the window appears right away.
 
 APP_NAME = "MarkItDown App"
 ORG_NAME = "MarkItDownApp"  # settings are stored under HKCU\Software\MarkItDownApp
+LOG_FILE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / ORG_NAME / "error.log"
+
+
+def resource_path(relative: str) -> Path:
+    """Path to a bundled file, both from source and inside the PyInstaller .exe."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / relative
 
 FILE_FILTER = (
     "Supported documents (*.pdf *.docx *.pptx *.xlsx *.xls *.html *.htm *.csv "
@@ -147,8 +162,10 @@ class ConversionWorker(QObject):
     def run(self) -> None:
         results: list[ConversionResult] = []
         try:
+            from converter import convert_files  # slow first import, done off the UI thread
+
             if "markitdown" not in self._cache:
-                from markitdown import MarkItDown  # slow import, done off the UI thread
+                from markitdown import MarkItDown
 
                 self._cache["markitdown"] = MarkItDown()
             results = convert_files(
@@ -530,9 +547,50 @@ class MainWindow(QMainWindow):
         event.ignore()
 
 
-def main() -> int:
+def _ensure_output_streams() -> None:
+    """A windowed .exe has no console (sys.stdout is None), and libraries that
+    print would crash. Send their output nowhere instead."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+
+
+def _install_crash_handler() -> None:
+    """Save unexpected errors to a log file and show them, instead of vanishing."""
+
+    def handle(exc_type, exc, tb) -> None:
+        details = "".join(traceback.format_exception(exc_type, exc, tb))
+        try:
+            LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with LOG_FILE.open("a", encoding="utf-8") as f:
+                f.write(f"\n--- {datetime.datetime.now():%Y-%m-%d %H:%M:%S} ---\n{details}")
+        except OSError:
+            pass
+        sys.__excepthook__(exc_type, exc, tb)
+        if QApplication.instance():
+            QMessageBox.critical(
+                None, APP_NAME,
+                f"Something went wrong:\n\n{exc}\n\nDetails were saved to:\n{LOG_FILE}",
+            )
+
+    sys.excepthook = handle
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    _ensure_output_streams()
+
+    if argv[:1] == ["--cli"]:
+        from converter import _main as run_cli
+
+        return run_cli(argv[1:])
+
+    _install_crash_handler()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    icon = resource_path("assets/app.ico")
+    if icon.exists():
+        app.setWindowIcon(QIcon(str(icon)))
     window = MainWindow()
     window.show()
     return app.exec()
