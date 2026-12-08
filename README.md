@@ -39,6 +39,21 @@ Command line (no window):
 
 Without `-o`, each `.md` is saved next to its original file.
 
+### PDF reading
+
+PDFs have two reading modes (the **PDF reading** setting in the app, `--pdf-mode` on the
+command line):
+
+- **Text-first** (default, `pdf_text.py`): reads with pdfminer's layout analysis, so
+  multi-column papers stay in reading order. Removes sideways margin text, running
+  headers/footers and page numbers, joins lines into paragraphs, and marks each page
+  with an invisible `<!-- page N -->` comment. No Markdown headings or tables.
+- **MarkItDown default**: MarkItDown's own reader. It can turn real tables into
+  Markdown tables, but if any page looks like a table it reads the whole document
+  straight across each line, which merges the columns of two-column papers.
+
+PDFs with no text (scans) are reported as needing OCR rather than saved empty.
+
 ### Output names
 
 `report.pdf` becomes `report.md`. If that name is taken (by another file in the same
@@ -57,4 +72,5 @@ batch, or an existing file when overwrite is off), the file type is added:
 |---|---|
 | `app.py` | PySide6 desktop window; runs conversions in a background thread |
 | `converter.py` | Core conversion logic (no UI): naming, clash handling, error reporting |
+| `pdf_text.py` | Text-first PDF reader for papers and multi-column layouts |
 | `tests/` | Automated tests for the converter and the window |

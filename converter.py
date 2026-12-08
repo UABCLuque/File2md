@@ -6,7 +6,7 @@ own. The PySide6 app (Phase 2) calls ``convert_files`` and uses the
 
 Command-line use (handy for quick checks):
 
-    python converter.py FILE [FILE ...] [-o OUTPUT_FOLDER] [--overwrite]
+    python converter.py FILE [FILE ...] [-o OUTPUT_FOLDER] [--overwrite] [--pdf-mode text|markitdown]
 
 Without -o, each .md is saved next to its original file.
 """
@@ -25,6 +25,17 @@ from markitdown import (
     MissingDependencyException,
     UnsupportedFormatException,
 )
+from pdfminer.pdfdocument import PDFEncryptionError, PDFPasswordIncorrect
+from pdfminer.pdfpage import PDFTextExtractionNotAllowed
+from pdfminer.pdfparser import PDFSyntaxError
+
+from pdf_text import NoTextFoundError, pdf_to_markdown
+
+# How PDFs are read:
+#   "text"       - pdf_text.py: keeps columns in order, removes headers/footers (best for papers)
+#   "markitdown" - MarkItDown's own reader: tries to detect tables, but can merge columns
+PDF_MODES = ("text", "markitdown")
+NO_TEXT_MESSAGE = "No text found. The PDF may be scanned images, which need OCR."
 
 
 @dataclass
@@ -89,6 +100,14 @@ def friendly_error(exc: Exception) -> str:
         return "A component needed for this file type is missing. " + _first_line(exc)
     if isinstance(exc, FileConversionException):
         return "The file couldn't be read. It may be damaged or password-protected."
+    if isinstance(exc, NoTextFoundError):
+        return NO_TEXT_MESSAGE
+    if isinstance(exc, (PDFPasswordIncorrect, PDFEncryptionError)):
+        return "This PDF is password-protected."
+    if isinstance(exc, PDFTextExtractionNotAllowed):
+        return "This PDF doesn't allow copying its text."
+    if isinstance(exc, PDFSyntaxError):
+        return "The file couldn't be read. It may be damaged or not a real PDF."
     if isinstance(exc, PermissionError):
         return "Permission denied. The file may be open in another program."
     return _first_line(exc) or type(exc).__name__
@@ -104,6 +123,7 @@ def convert_files(
     out_dir: str | Path | None,
     *,
     overwrite: bool = False,
+    pdf_mode: str = "text",
     on_progress: ProgressCallback | None = None,
     should_stop: StopCheck | None = None,
     markitdown: MarkItDown | None = None,
@@ -118,10 +138,13 @@ def convert_files(
         out_dir: Folder for the .md files (created if it doesn't exist), or
             None to save each .md next to its original file.
         overwrite: Replace existing .md files instead of picking a new name.
+        pdf_mode: How PDFs are read, one of PDF_MODES (see above).
         on_progress: Called after each file (for progress bars).
         should_stop: Checked before each file; return True to stop early.
         markitdown: Reuse an existing MarkItDown instance (it's slow to create).
     """
+    if pdf_mode not in PDF_MODES:
+        raise ValueError(f"pdf_mode must be one of {PDF_MODES}, not {pdf_mode!r}")
     if out_dir is not None:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -144,7 +167,7 @@ def convert_files(
         if should_stop and should_stop():
             break
 
-        result = _convert_one(md, source, out_dir, overwrite, taken)
+        result = _convert_one(md, source, out_dir, overwrite, pdf_mode, taken)
         results.append(result)
         if on_progress:
             on_progress(i, total, result)
@@ -153,19 +176,30 @@ def convert_files(
 
 
 def _convert_one(
-    md: MarkItDown, source: Path, out_dir: Path | None, overwrite: bool, taken: set[Path]
+    md: MarkItDown,
+    source: Path,
+    out_dir: Path | None,
+    overwrite: bool,
+    pdf_mode: str,
+    taken: set[Path],
 ) -> ConversionResult:
     if not source.is_file():
         return ConversionResult(source, error="File not found.")
 
+    is_pdf = source.suffix.lower() == ".pdf"
     try:
-        converted = md.convert_local(source)
+        if is_pdf and pdf_mode == "text":
+            text = pdf_to_markdown(source)
+        else:
+            text = md.convert_local(source).text_content
     except Exception as exc:  # any failure is reported, never raised
         return ConversionResult(source, error=friendly_error(exc))
+    if is_pdf and not text.strip():
+        return ConversionResult(source, error=NO_TEXT_MESSAGE)
 
     output = choose_output_path(out_dir or source.parent, source, overwrite, taken)
     try:
-        output.write_text(converted.text_content, encoding="utf-8")
+        output.write_text(text, encoding="utf-8")
     except OSError as exc:
         return ConversionResult(source, error=f"Couldn't save the .md file: {friendly_error(exc)}")
 
@@ -179,13 +213,16 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--out-dir",
                         help="folder for the .md files (default: next to each original file)")
     parser.add_argument("--overwrite", action="store_true", help="replace existing .md files")
+    parser.add_argument("--pdf-mode", choices=PDF_MODES, default="text",
+                        help="text: keep columns in order (default); markitdown: detect tables")
     args = parser.parse_args(argv)
 
     def report(done: int, total: int, r: ConversionResult) -> None:
         status = f"OK   -> {r.output.name}" if r.success else f"FAIL -> {r.error}"
         print(f"[{done}/{total}] {r.source.name}: {status}")
 
-    results = convert_files(args.files, args.out_dir, overwrite=args.overwrite, on_progress=report)
+    results = convert_files(args.files, args.out_dir, overwrite=args.overwrite,
+                            pdf_mode=args.pdf_mode, on_progress=report)
     failed = sum(not r.success for r in results)
     print(f"\nDone: {len(results) - failed} converted, {failed} failed.")
     return 1 if failed else 0

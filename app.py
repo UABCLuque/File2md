@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -49,6 +50,12 @@ SKIPPED = "Skipped"
 COL_NAME, COL_STATUS, COL_FOLDER = range(3)
 SOURCE_ROLE = Qt.UserRole  # full source path, stored on the name column
 OUTPUT_ROLE = Qt.UserRole + 1  # .md path once converted
+
+# PDF reading options shown in the window: (label, converter pdf_mode)
+PDF_MODE_CHOICES = [
+    ("Text-first: keeps columns in order (best for papers)", "text"),
+    ("MarkItDown default: tries to detect tables (may merge columns)", "markitdown"),
+]
 
 STATUS_COLORS = {DONE: QColor("#2e7d32"), FAILED: QColor("#c62828"), SKIPPED: QColor("#8a6d00")}
 
@@ -119,11 +126,13 @@ class ConversionWorker(QObject):
     finished = Signal(list)  # list[ConversionResult]
     error = Signal(str)  # problem that stopped the whole batch
 
-    def __init__(self, files: list[str], out_dir: str | None, overwrite: bool, cache: dict) -> None:
+    def __init__(self, files: list[str], out_dir: str | None, overwrite: bool, pdf_mode: str,
+                 cache: dict) -> None:
         super().__init__()
         self._files = files
         self._out_dir = out_dir
         self._overwrite = overwrite
+        self._pdf_mode = pdf_mode
         self._cache = cache  # shares one MarkItDown instance between runs
         self._stop_requested = False
 
@@ -146,6 +155,7 @@ class ConversionWorker(QObject):
                 self._files,
                 self._out_dir,
                 overwrite=self._overwrite,
+                pdf_mode=self._pdf_mode,
                 on_progress=lambda done, total, r: self.progress.emit(done, total, r),
                 should_stop=lambda: self._stop_requested,
                 markitdown=self._cache["markitdown"],
@@ -181,6 +191,7 @@ class MainWindow(QMainWindow):
         folder = s.value("output_dir", "", type=str)
         overwrite = s.value("overwrite", False, type=bool)
         next_to_source = s.value("next_to_source", False, type=bool)
+        pdf_mode = s.value("pdf_mode", "text", type=str)
 
         if geometry is not None:
             self.restoreGeometry(geometry)
@@ -189,12 +200,15 @@ class MainWindow(QMainWindow):
             self.out_edit.setToolTip(folder)
         self.overwrite_check.setChecked(overwrite)
         self.next_to_source_check.setChecked(next_to_source)
+        index = self.pdf_mode_combo.findData(pdf_mode)
+        self.pdf_mode_combo.setCurrentIndex(max(index, 0))
 
     def _save_settings(self) -> None:
         s = self._settings
         s.setValue("output_dir", self.out_edit.text())
         s.setValue("overwrite", self.overwrite_check.isChecked())
         s.setValue("next_to_source", self.next_to_source_check.isChecked())
+        s.setValue("pdf_mode", self.pdf_mode)
         s.setValue("window/geometry", self.saveGeometry())
         s.sync()
 
@@ -228,6 +242,19 @@ class MainWindow(QMainWindow):
             "Overwrite existing .md files (otherwise add the file type, e.g. “report (pdf).md”)"
         )
 
+        self.pdf_mode_combo = QComboBox()
+        for label, mode in PDF_MODE_CHOICES:
+            self.pdf_mode_combo.addItem(label, mode)
+        self.pdf_mode_combo.setToolTip(
+            "Text-first reads PDFs column by column and removes repeated headers/footers.\n"
+            "MarkItDown default can turn real tables into Markdown tables, but on\n"
+            "two-column papers it often merges the columns line by line."
+        )
+        pdf_row = QHBoxLayout()
+        pdf_row.addWidget(QLabel("PDF reading:"))
+        pdf_row.addWidget(self.pdf_mode_combo)
+        pdf_row.addStretch()
+
         # Progress and actions
         self.progress = QProgressBar()
         self.progress.setTextVisible(True)
@@ -250,6 +277,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(out_row)
         layout.addWidget(self.next_to_source_check)
         layout.addWidget(self.overwrite_check)
+        layout.addLayout(pdf_row)
         layout.addLayout(bottom)
         central = QWidget()
         central.setLayout(layout)
@@ -266,6 +294,7 @@ class MainWindow(QMainWindow):
         self.open_btn.clicked.connect(self._open_output_dir)
         self.next_to_source_check.toggled.connect(self._on_option_changed)
         self.overwrite_check.toggled.connect(self._on_option_changed)
+        self.pdf_mode_combo.currentIndexChanged.connect(self._on_option_changed)
         self.file_list.files_dropped.connect(self.add_files)
         self.file_list.itemSelectionChanged.connect(self._update_controls)
         self.file_list.itemDoubleClicked.connect(self._open_converted_file)
@@ -279,6 +308,10 @@ class MainWindow(QMainWindow):
     @property
     def next_to_source(self) -> bool:
         return self.next_to_source_check.isChecked()
+
+    @property
+    def pdf_mode(self) -> str:
+        return self.pdf_mode_combo.currentData()
 
     def _on_option_changed(self) -> None:
         self._save_settings()
@@ -295,6 +328,7 @@ class MainWindow(QMainWindow):
         self.browse_btn.setEnabled(not running and not self.next_to_source)
         self.next_to_source_check.setEnabled(not running)
         self.overwrite_check.setEnabled(not running)
+        self.pdf_mode_combo.setEnabled(not running)
         self.convert_btn.setEnabled(not running and count > 0 and has_dest)
         self.stop_btn.setEnabled(running)
         self.open_btn.setEnabled(self._output_folder_to_open() is not None)
@@ -417,8 +451,8 @@ class MainWindow(QMainWindow):
 
         files = [item.data(COL_NAME, SOURCE_ROLE) for item in items]
         self._thread = QThread(self)
-        self._worker = ConversionWorker(files, out_dir,
-                                        self.overwrite_check.isChecked(), self._markitdown_cache)
+        self._worker = ConversionWorker(files, out_dir, self.overwrite_check.isChecked(),
+                                        self.pdf_mode, self._markitdown_cache)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.progress.connect(self._on_progress)

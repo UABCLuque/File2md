@@ -127,6 +127,7 @@ def test_settings_are_remembered(qapp, tmp_path):
     first.set_output_dir(str(out))
     first.overwrite_check.setChecked(True)
     first.next_to_source_check.setChecked(True)
+    first.pdf_mode_combo.setCurrentIndex(first.pdf_mode_combo.findData("markitdown"))
     first.close()
 
     second = MainWindow(settings=temp_settings(tmp_path))
@@ -134,7 +135,12 @@ def test_settings_are_remembered(qapp, tmp_path):
     assert second.out_edit.text() == str(out)
     assert second.overwrite_check.isChecked()
     assert second.next_to_source_check.isChecked()
+    assert second.pdf_mode == "markitdown"
     second.close()
+
+
+def test_pdf_mode_defaults_to_text(window):
+    assert window.pdf_mode == "text"
 
 
 def test_missing_remembered_folder_is_ignored(qapp, tmp_path):
