@@ -22,9 +22,14 @@ Desktop app:
 ```
 
 1. Click **Add files…** or drag files from File Explorer onto the list.
-2. Click **Browse…** to choose where the `.md` files are saved.
+2. Click **Browse…** to choose where the `.md` files are saved, or tick
+   **Save each .md next to its original file**.
 3. Click **Convert**. Each file shows its status; failures say why. **Stop** ends the
    batch after the current file. Double-click a converted file to open its `.md`.
+
+The app remembers the output folder, both checkboxes, the window size and position,
+and the last folder you added files from (stored in the Windows registry under
+`HKEY_CURRENT_USER\Software\MarkItDownApp`).
 
 Command line (no window):
 

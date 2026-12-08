@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QSettings, Qt, QThread, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 from converter import ConversionResult, convert_files
 
 APP_NAME = "MarkItDown App"
+ORG_NAME = "MarkItDownApp"  # settings are stored under HKCU\Software\MarkItDownApp
 
 FILE_FILTER = (
     "Supported documents (*.pdf *.docx *.pptx *.xlsx *.xls *.html *.htm *.csv "
@@ -118,7 +119,7 @@ class ConversionWorker(QObject):
     finished = Signal(list)  # list[ConversionResult]
     error = Signal(str)  # problem that stopped the whole batch
 
-    def __init__(self, files: list[str], out_dir: str, overwrite: bool, cache: dict) -> None:
+    def __init__(self, files: list[str], out_dir: str | None, overwrite: bool, cache: dict) -> None:
         super().__init__()
         self._files = files
         self._out_dir = out_dir
@@ -155,19 +156,47 @@ class ConversionWorker(QObject):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, settings: QSettings | None = None) -> None:
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(820, 560)
         self.setMinimumSize(560, 380)
 
+        self._settings = settings or QSettings(ORG_NAME, APP_NAME)
         self._thread: QThread | None = None
         self._worker: ConversionWorker | None = None
         self._markitdown_cache: dict = {}
         self._close_when_finished = False
 
         self._build_ui()
+        self._restore_settings()
         self._update_controls()
+
+    # ------------------------------------------------------------ settings
+    def _restore_settings(self) -> None:
+        # Read everything first: ticking a checkbox below saves the settings,
+        # which would overwrite values that haven't been restored yet.
+        s = self._settings
+        geometry = s.value("window/geometry")
+        folder = s.value("output_dir", "", type=str)
+        overwrite = s.value("overwrite", False, type=bool)
+        next_to_source = s.value("next_to_source", False, type=bool)
+
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+        if folder and Path(folder).is_dir():
+            self.out_edit.setText(folder)
+            self.out_edit.setToolTip(folder)
+        self.overwrite_check.setChecked(overwrite)
+        self.next_to_source_check.setChecked(next_to_source)
+
+    def _save_settings(self) -> None:
+        s = self._settings
+        s.setValue("output_dir", self.out_edit.text())
+        s.setValue("overwrite", self.overwrite_check.isChecked())
+        s.setValue("next_to_source", self.next_to_source_check.isChecked())
+        s.setValue("window/geometry", self.saveGeometry())
+        s.sync()
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -194,7 +223,10 @@ class MainWindow(QMainWindow):
         out_row.addWidget(self.out_edit, 1)
         out_row.addWidget(self.browse_btn)
 
-        self.overwrite_check = QCheckBox("Overwrite existing .md files (otherwise save as “name (1).md”)")
+        self.next_to_source_check = QCheckBox("Save each .md next to its original file instead")
+        self.overwrite_check = QCheckBox(
+            "Overwrite existing .md files (otherwise add the file type, e.g. “report (pdf).md”)"
+        )
 
         # Progress and actions
         self.progress = QProgressBar()
@@ -216,6 +248,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(top)
         layout.addWidget(self.file_list, 1)
         layout.addLayout(out_row)
+        layout.addWidget(self.next_to_source_check)
         layout.addWidget(self.overwrite_check)
         layout.addLayout(bottom)
         central = QWidget()
@@ -231,6 +264,8 @@ class MainWindow(QMainWindow):
         self.convert_btn.clicked.connect(self.start_conversion)
         self.stop_btn.clicked.connect(self._stop_conversion)
         self.open_btn.clicked.connect(self._open_output_dir)
+        self.next_to_source_check.toggled.connect(self._on_option_changed)
+        self.overwrite_check.toggled.connect(self._on_option_changed)
         self.file_list.files_dropped.connect(self.add_files)
         self.file_list.itemSelectionChanged.connect(self._update_controls)
         self.file_list.itemDoubleClicked.connect(self._open_converted_file)
@@ -241,25 +276,37 @@ class MainWindow(QMainWindow):
     def is_running(self) -> bool:
         return self._thread is not None
 
+    @property
+    def next_to_source(self) -> bool:
+        return self.next_to_source_check.isChecked()
+
+    def _on_option_changed(self) -> None:
+        self._save_settings()
+        self._update_controls()
+
     def _update_controls(self) -> None:
         running = self.is_running
         count = self.file_list.topLevelItemCount()
-        has_out = bool(self.out_edit.text())
+        has_dest = self.next_to_source or bool(self.out_edit.text())
         self.add_btn.setEnabled(not running)
         self.remove_btn.setEnabled(not running and bool(self.file_list.selectedItems()))
         self.clear_btn.setEnabled(not running and count > 0)
-        self.browse_btn.setEnabled(not running)
+        self.out_edit.setEnabled(not self.next_to_source)
+        self.browse_btn.setEnabled(not running and not self.next_to_source)
+        self.next_to_source_check.setEnabled(not running)
         self.overwrite_check.setEnabled(not running)
-        self.convert_btn.setEnabled(not running and count > 0 and has_out)
+        self.convert_btn.setEnabled(not running and count > 0 and has_dest)
         self.stop_btn.setEnabled(running)
-        self.open_btn.setEnabled(has_out and Path(self.out_edit.text()).is_dir())
+        self.open_btn.setEnabled(self._output_folder_to_open() is not None)
         self.file_list.setAcceptDrops(not running)
         self.count_label.setText(f"{count} file{'s' if count != 1 else ''}")
 
     # --------------------------------------------------------- file list
     def _choose_files(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Select files to convert", "", FILE_FILTER)
+        start_dir = self._settings.value("last_input_dir", "", type=str)
+        paths, _ = QFileDialog.getOpenFileNames(self, "Select files to convert", start_dir, FILE_FILTER)
         if paths:
+            self._settings.setValue("last_input_dir", str(Path(paths[0]).parent))
             self.add_files(paths)
 
     @Slot(list)
@@ -322,10 +369,25 @@ class MainWindow(QMainWindow):
     def set_output_dir(self, folder: str) -> None:
         self.out_edit.setText(str(Path(folder)))
         self.out_edit.setToolTip(self.out_edit.text())
+        self._save_settings()
         self._update_controls()
 
+    def _output_folder_to_open(self) -> str | None:
+        """Folder the "Open output folder" button should open, if any."""
+        if self.next_to_source:
+            # The folder of the selected file, or of the first file in the list.
+            items = self.file_list.selectedItems() or self._items()[:1]
+            if items:
+                folder = Path(items[0].data(COL_NAME, SOURCE_ROLE)).parent
+                return str(folder) if folder.is_dir() else None
+            return None
+        folder = self.out_edit.text()
+        return folder if folder and Path(folder).is_dir() else None
+
     def _open_output_dir(self) -> None:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(self.out_edit.text()))
+        folder = self._output_folder_to_open()
+        if folder:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
     def _open_converted_file(self, item: QTreeWidgetItem) -> None:
         output = item.data(COL_NAME, OUTPUT_ROLE)
@@ -341,7 +403,8 @@ class MainWindow(QMainWindow):
         if self.is_running:
             return
         items = self._items()
-        if not items or not self.out_edit.text():
+        out_dir = None if self.next_to_source else self.out_edit.text()
+        if not items or not (self.next_to_source or out_dir):
             return
 
         for item in items:
@@ -354,7 +417,7 @@ class MainWindow(QMainWindow):
 
         files = [item.data(COL_NAME, SOURCE_ROLE) for item in items]
         self._thread = QThread(self)
-        self._worker = ConversionWorker(files, self.out_edit.text(),
+        self._worker = ConversionWorker(files, out_dir,
                                         self.overwrite_check.isChecked(), self._markitdown_cache)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
@@ -419,6 +482,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if not self.is_running:
+            self._save_settings()
             event.accept()
             return
         answer = QMessageBox.question(
