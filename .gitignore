@@ -1,0 +1,20 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local test data and output (tests generate their own files)
+test_files/
+test_output/
+demo_output/
+
+# Packaging output (Phase 5)
+build/
+dist/
+*.spec
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db

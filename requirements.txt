@@ -1,0 +1,6 @@
+# App dependencies
+markitdown[all]==0.1.10
+PySide6==6.12.1
+
+# Development / testing
+pytest==9.2.0
