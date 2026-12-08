@@ -1,4 +1,4 @@
-"""MarkItDown App: a desktop window for converting files to Markdown.
+"""File2md: a desktop window for converting files to Markdown, powered by MarkItDown.
 
 Run with:  python app.py
 Command-line mode (no window):  python app.py --cli FILE [FILE ...] [-o FOLDER] ...
@@ -35,13 +35,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from version import __version__
+
 if TYPE_CHECKING:
     from converter import ConversionResult
 # converter (and MarkItDown behind it) takes a few seconds to import, so it's
 # imported in the background worker; the window appears right away.
 
-APP_NAME = "MarkItDown App"
-ORG_NAME = "MarkItDownApp"  # settings are stored under HKCU\Software\MarkItDownApp
+APP_NAME = "File2md"
+ORG_NAME = "File2md"  # settings are stored under HKCU\Software\File2md
 LOG_FILE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / ORG_NAME / "error.log"
 
 
@@ -185,7 +187,7 @@ class ConversionWorker(QObject):
 class MainWindow(QMainWindow):
     def __init__(self, settings: QSettings | None = None) -> None:
         super().__init__()
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.resize(820, 560)
         self.setMinimumSize(560, 380)
 

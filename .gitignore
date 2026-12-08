@@ -9,7 +9,7 @@ test_files/
 test_output/
 demo_output/
 
-# Packaging output (MarkItDownApp.spec is the build recipe and IS tracked)
+# Packaging output (File2md.spec is the build recipe and IS tracked)
 build/
 dist/
 
