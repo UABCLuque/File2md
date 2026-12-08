@@ -6,7 +6,9 @@ own. The PySide6 app (Phase 2) calls ``convert_files`` and uses the
 
 Command-line use (handy for quick checks):
 
-    python converter.py OUTPUT_FOLDER FILE [FILE ...] [--overwrite]
+    python converter.py FILE [FILE ...] [-o OUTPUT_FOLDER] [--overwrite]
+
+Without -o, each .md is saved next to its original file.
 """
 
 from __future__ import annotations
@@ -49,15 +51,27 @@ def choose_output_path(
 ) -> Path:
     """Pick the .md path for ``source`` inside ``out_dir``.
 
-    ``report.pdf`` becomes ``report.md``. If that name is already used in this
-    batch (``taken``), or the file exists on disk and ``overwrite`` is False,
-    try ``report (1).md``, ``report (2).md`` and so on.
+    ``report.pdf`` becomes ``report.md``. A name is unavailable if it's already
+    used in this batch (``taken``), or exists on disk and ``overwrite`` is False.
+    Then the file type is added (``report (pdf).md``), and after that a number
+    (``report (pdf) (1).md``, ``report (pdf) (2).md``, ...). Files without an
+    extension go straight to numbers (``README (1).md``).
     """
+
+    def available(path: Path) -> bool:
+        return _key(path) not in taken and (overwrite or not path.exists())
+
     stem = source.stem
     candidate = out_dir / f"{stem}.md"
+    if available(candidate):
+        return candidate
+
+    ext = source.suffix.lstrip(".").lower()
+    base = f"{stem} ({ext})" if ext else stem
+    candidate = out_dir / f"{base}.md"
     n = 1
-    while _key(candidate) in taken or (not overwrite and candidate.exists()):
-        candidate = out_dir / f"{stem} ({n}).md"
+    while not available(candidate):
+        candidate = out_dir / f"{base} ({n}).md"
         n += 1
     return candidate
 
@@ -87,7 +101,7 @@ def _first_line(exc: Exception) -> str:
 
 def convert_files(
     files: Iterable[str | Path],
-    out_dir: str | Path,
+    out_dir: str | Path | None,
     *,
     overwrite: bool = False,
     on_progress: ProgressCallback | None = None,
@@ -101,14 +115,16 @@ def convert_files(
 
     Args:
         files: Paths of the files to convert.
-        out_dir: Folder for the .md files (created if it doesn't exist).
-        overwrite: Replace existing .md files instead of adding " (1)".
+        out_dir: Folder for the .md files (created if it doesn't exist), or
+            None to save each .md next to its original file.
+        overwrite: Replace existing .md files instead of picking a new name.
         on_progress: Called after each file (for progress bars).
         should_stop: Checked before each file; return True to stop early.
         markitdown: Reuse an existing MarkItDown instance (it's slow to create).
     """
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if out_dir is not None:
+        out_dir = Path(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
     md = markitdown or MarkItDown()
 
     # Remove duplicates while keeping the original order.
@@ -137,7 +153,7 @@ def convert_files(
 
 
 def _convert_one(
-    md: MarkItDown, source: Path, out_dir: Path, overwrite: bool, taken: set[Path]
+    md: MarkItDown, source: Path, out_dir: Path | None, overwrite: bool, taken: set[Path]
 ) -> ConversionResult:
     if not source.is_file():
         return ConversionResult(source, error="File not found.")
@@ -147,7 +163,7 @@ def _convert_one(
     except Exception as exc:  # any failure is reported, never raised
         return ConversionResult(source, error=friendly_error(exc))
 
-    output = choose_output_path(out_dir, source, overwrite, taken)
+    output = choose_output_path(out_dir or source.parent, source, overwrite, taken)
     try:
         output.write_text(converted.text_content, encoding="utf-8")
     except OSError as exc:
@@ -159,8 +175,9 @@ def _convert_one(
 
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Convert files to Markdown with MarkItDown.")
-    parser.add_argument("out_dir", help="folder where the .md files are saved")
     parser.add_argument("files", nargs="+", help="files to convert")
+    parser.add_argument("-o", "--out-dir",
+                        help="folder for the .md files (default: next to each original file)")
     parser.add_argument("--overwrite", action="store_true", help="replace existing .md files")
     args = parser.parse_args(argv)
 

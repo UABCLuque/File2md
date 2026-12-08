@@ -29,8 +29,16 @@ Desktop app:
 Command line (no window):
 
 ```powershell
-.\.venv\Scripts\python.exe converter.py OUTPUT_FOLDER file1.pdf file2.docx [--overwrite]
+.\.venv\Scripts\python.exe converter.py file1.pdf file2.docx [-o OUTPUT_FOLDER] [--overwrite]
 ```
+
+Without `-o`, each `.md` is saved next to its original file.
+
+### Output names
+
+`report.pdf` becomes `report.md`. If that name is taken (by another file in the same
+batch, or an existing file when overwrite is off), the file type is added:
+`report (pdf).md`, then a number: `report (pdf) (1).md`.
 
 ## Tests
 

@@ -8,7 +8,7 @@ from markitdown import MarkItDown
 from openpyxl import Workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from converter import convert_files  # noqa: E402
+from converter import choose_output_path, convert_files  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -25,6 +25,7 @@ def make_html(path: Path, heading: str = "Hello") -> Path:
 
 
 def make_xlsx(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
     wb = Workbook()
     wb.active.append(["Item", "Cost"])
     wb.active.append(["Keyboard", 49.99])
@@ -61,7 +62,7 @@ def test_same_name_from_different_folders_does_not_clash(tmp_path, md):
     ra, rb = convert_files([a, b], out, markitdown=md)
 
     assert ra.output.name == "notes.md"
-    assert rb.output.name == "notes (1).md"
+    assert rb.output.name == "notes (html).md"
     assert "From A" in ra.output.read_text(encoding="utf-8")
     assert "From B" in rb.output.read_text(encoding="utf-8")
 
@@ -74,8 +75,46 @@ def test_existing_file_is_kept_without_overwrite(tmp_path, md):
 
     [r] = convert_files([src], out, markitdown=md)
 
-    assert r.output.name == "page (1).md"
+    assert r.output.name == "page (html).md"
     assert (out / "page.md").read_text(encoding="utf-8") == "OLD"
+
+
+def test_same_name_different_types_adds_file_type(tmp_path, md):
+    html = make_html(tmp_path / "report.html")
+    xlsx = make_xlsx(tmp_path / "report.xlsx")
+
+    rh, rx = convert_files([html, xlsx], tmp_path / "out", markitdown=md)
+
+    assert rh.output.name == "report.md"
+    assert rx.output.name == "report (xlsx).md"
+
+
+def test_third_clash_adds_number_after_file_type(tmp_path, md):
+    files = [make_html(tmp_path / d / "notes.HTML", d) for d in ("a", "b", "c")]
+
+    results = convert_files(files, tmp_path / "out", markitdown=md)
+
+    assert [r.output.name for r in results] == ["notes.md", "notes (html).md", "notes (html) (1).md"]
+
+
+def test_file_without_extension_gets_number(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "README.md").write_text("existing", encoding="utf-8")
+
+    path = choose_output_path(out, tmp_path / "README", overwrite=False, taken=set())
+
+    assert path.name == "README (1).md"
+
+
+def test_save_next_to_original_files(tmp_path, md):
+    a = make_html(tmp_path / "a" / "one.html")
+    b = make_xlsx(tmp_path / "b" / "two.xlsx")
+
+    ra, rb = convert_files([a, b], None, markitdown=md)
+
+    assert ra.output == tmp_path / "a" / "one.md"
+    assert rb.output == tmp_path / "b" / "two.md"
 
 
 def test_existing_file_is_replaced_with_overwrite(tmp_path, md):

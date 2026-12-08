@@ -88,7 +88,7 @@ def test_full_conversion_updates_statuses(window, tmp_path):
     assert window.is_running and not window.convert_btn.isEnabled()
     wait_until(lambda: not window.is_running)
 
-    assert statuses(window) == ["Done", "Failed: File not found.", "Done → good (1).md"]
+    assert statuses(window) == ["Done", "Failed: File not found.", "Done → good (html).md"]
     assert window.progress.value() == 3
     assert "2 converted, 1 failed" in window.statusBar().currentMessage()
     first = window.file_list.topLevelItem(0).data(COL_NAME, OUTPUT_ROLE)
