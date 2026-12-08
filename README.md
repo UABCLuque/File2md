@@ -15,6 +15,17 @@ python -m venv .venv
 
 ## Usage
 
+Desktop app:
+
+```powershell
+.\.venv\Scripts\python.exe app.py
+```
+
+1. Click **Add files…** or drag files from File Explorer onto the list.
+2. Click **Browse…** to choose where the `.md` files are saved.
+3. Click **Convert**. Each file shows its status; failures say why. **Stop** ends the
+   batch after the current file. Double-click a converted file to open its `.md`.
+
 Command line (no window):
 
 ```powershell
@@ -31,5 +42,6 @@ Command line (no window):
 
 | File | Purpose |
 |---|---|
+| `app.py` | PySide6 desktop window; runs conversions in a background thread |
 | `converter.py` | Core conversion logic (no UI): naming, clash handling, error reporting |
-| `tests/` | Automated tests for the converter |
+| `tests/` | Automated tests for the converter and the window |
